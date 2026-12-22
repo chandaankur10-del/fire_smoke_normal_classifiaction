@@ -1,5 +1,6 @@
 from pathlib import Path
 import threading
+import time
 
 import av
 import numpy as np
@@ -22,11 +23,11 @@ st.set_page_config(
 def load_interpreter():
     if not MODEL_PATH.exists():
         raise FileNotFoundError(
-            f"Missing {MODEL_PATH.name}. Convert your Keras model to INT8 TFLite "
-            "and place the .tflite file beside app.py."
+            f"Missing {MODEL_PATH.name}. Put the trained INT8 TFLite model "
+            "in the same folder as app.py."
         )
 
-    interpreter = tf.lite.Interpreter(model_path=str(MODEL_PATH))
+    interpreter = tf.lite.Interpreter(model_path=str(MODEL_PATH), num_threads=2)
     interpreter.allocate_tensors()
     input_details = interpreter.get_input_details()
     output_details = interpreter.get_output_details()
@@ -35,7 +36,6 @@ def load_interpreter():
         raise ValueError(
             f"Expected model input size 224x224; got {input_details[0]['shape']}."
         )
-
     return interpreter, input_details, output_details
 
 try:
@@ -44,106 +44,117 @@ except Exception as exc:
     st.error(f"Could not load the TFLite model: {exc}")
     st.stop()
 
-# A single interpreter is shared by the Streamlit session and webcam processor.
 inference_lock = threading.Lock()
 
 
 def run_prediction(rgb_frame: np.ndarray):
     image = Image.fromarray(rgb_frame).convert("RGB").resize(IMAGE_SIZE)
-    input_data = np.asarray(image, dtype=np.float32)[None, ...]
+    data = np.asarray(image, dtype=np.float32)[None, ...]
 
-    input_info = input_details[0]
-    input_dtype = input_info["dtype"]
-
-    # Quantize float pixel values into the model's expected INT8 input range.
-    if input_dtype == np.int8 or input_dtype == np.uint8:
-        scale, zero_point = input_info["quantization"]
+    info = input_details[0]
+    dtype = info["dtype"]
+    if dtype in (np.int8, np.uint8):
+        scale, zero_point = info["quantization"]
         if scale == 0:
-            raise ValueError("Invalid input quantization scale in TFLite model.")
-        input_data = np.round(input_data / scale + zero_point)
-        limits = np.iinfo(input_dtype)
-        input_data = np.clip(input_data, limits.min, limits.max)
-        input_data = input_data.astype(input_dtype)
+            raise ValueError("Model input quantization scale is zero.")
+        data = np.clip(
+            np.round(data / scale + zero_point),
+            np.iinfo(dtype).min,
+            np.iinfo(dtype).max,
+        ).astype(dtype)
     else:
-        input_data = input_data.astype(input_dtype)
+        data = data.astype(dtype)
 
     with inference_lock:
-        interpreter.set_tensor(input_info["index"], input_data)
+        interpreter.set_tensor(info["index"], data)
         interpreter.invoke()
         output = interpreter.get_tensor(output_details[0]["index"])[0]
 
-    # Dequantize INT8/UINT8 output to floating-point scores.
-    output_info = output_details[0]
+    out_info = output_details[0]
     if output.dtype in (np.int8, np.uint8):
-        scale, zero_point = output_info["quantization"]
-        if scale:
-            output = (output.astype(np.float32) - zero_point) * scale
-        else:
-            output = output.astype(np.float32)
+        scale, zero_point = out_info["quantization"]
+        output = (output.astype(np.float32) - zero_point) * scale
     else:
         output = output.astype(np.float32)
 
     scores = np.asarray(output, dtype=np.float32).reshape(-1)
-    if len(scores) != len(CLASS_NAMES):
+    if scores.size != len(CLASS_NAMES):
         raise ValueError(
-            f"Model returned {len(scores)} scores; expected {len(CLASS_NAMES)}."
+            f"Model returned {scores.size} outputs; expected 3 "
+            "(Fire, Normal, Smoke)."
         )
 
-    # Softmax models normally return probabilities. Normalize defensively
-    # in case the exported model returns logits or rounded quantized scores.
+    # Convert logits to probabilities if the model did not return probabilities.
     if np.any(scores < 0) or not np.isclose(float(scores.sum()), 1.0, atol=0.05):
-        exp_scores = np.exp(scores - np.max(scores))
-        scores = exp_scores / exp_scores.sum()
-    else:
-        scores = scores / scores.sum()
+        scores = np.exp(scores - np.max(scores))
+    total = float(scores.sum())
+    if not np.isfinite(total) or total <= 0:
+        raise ValueError("Model returned invalid prediction scores.")
+    scores = scores / total
 
     index = int(np.argmax(scores))
-    return CLASS_NAMES[index], float(scores[index]), scores
+    return CLASS_NAMES[index], float(scores[index])
 
 
 class FireSmokeProcessor(VideoProcessorBase):
-    def recv(self, frame):
-        image = frame.to_image().convert("RGB")
-        try:
-            label, confidence, _ = run_prediction(np.asarray(image))
-            status = f"{label} | {confidence:.1%}"
-        except Exception as exc:
-            label = "Prediction error"
-            status = f"{label}: {str(exc)[:100]}"
+    def __init__(self):
+        self.frame_count = 0
+        self.last_inference_time = 0.0
+        self.last_status = "Waiting for camera frames..."
 
-        colors = {
-            "Fire": (255, 65, 65),
-            "Smoke": (255, 170, 50),
-            "Normal": (70, 220, 110),
-        }
+    def recv(self, frame):
+        # Use an explicit RGB ndarray for consistent browser/video-frame handling.
+        rgb = frame.to_ndarray(format="rgb24")
+        self.frame_count += 1
+
+        try:
+            label, confidence = run_prediction(rgb)
+            self.last_status = f"{label} | Confidence: {confidence:.1%}"
+            text_color = {
+                "Fire": (255, 75, 75),
+                "Smoke": (255, 190, 65),
+                "Normal": (90, 235, 130),
+            }[label]
+        except Exception as exc:
+            self.last_status = f"Prediction error: {str(exc)[:100]}"
+            text_color = (255, 255, 255)
+
+        image = Image.fromarray(rgb)
         draw = ImageDraw.Draw(image)
-        draw.rectangle((0, 0, image.width, 48), fill=(20, 20, 20))
-        draw.text((14, 14), status, fill=colors.get(label, (255, 255, 255)))
-        return av.VideoFrame.from_image(image)
+        draw.rectangle((0, 0, image.width, 58), fill=(15, 18, 25))
+        draw.text((14, 10), self.last_status, fill=text_color)
+        draw.text((14, 34), f"Live frames received: {self.frame_count}",
+                  fill=(220, 225, 235))
+
+        return av.VideoFrame.from_ndarray(np.asarray(image), format="rgb24")
 
 
 st.title("🔥 Fire, Smoke & Normal Classification")
-st.write(
-    "Start the webcam to classify live frames using your quantized ResNet50 model."
-)
+st.write("Allow camera access to classify live webcam frames with the TFLite model.")
 st.warning(
-    "Demonstration only: this image classifier is not a certified fire alarm "
-    "and must not be used as the sole life-safety detection system."
+    "Demonstration only. This classifier is not a certified fire alarm and "
+    "must not be used as the sole life-safety detection system."
 )
 
 rtc_configuration = RTCConfiguration(
     {"iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]}
 )
 
-webrtc_streamer(
+ctx = webrtc_streamer(
     key="fire-smoke-tflite",
     video_processor_factory=FireSmokeProcessor,
     rtc_configuration=rtc_configuration,
     media_stream_constraints={"video": True, "audio": False},
-    async_processing=True,
+    # Process frames sequentially; this is more predictable for TFLite inference.
+    async_processing=False,
 )
 
+if ctx.state.playing:
+    st.success("Camera stream is running. Look at the top of the video for the class and confidence.")
+else:
+    st.info("Click START, allow camera permission, and wait for the live video to appear.")
+
 st.caption(
-    "Allow camera access in your browser. The predicted class and confidence "
-    "are displayed on the live video. Click STOP to end the webcam stream."
+    "If the video remains blank, check browser camera permission and try Chrome/Edge. "
+    "A restrictive network may also block WebRTC; test on another network."
 )
