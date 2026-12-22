@@ -136,9 +136,18 @@ st.warning(
     "must not be used as the sole life-safety detection system."
 )
 
-rtc_configuration = RTCConfiguration(
-    {"iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]}
-)
+rtc_configuration = RTCConfiguration({
+    "iceServers": [
+        {
+            "urls": ["stun:stun.l.google.com:19302"]
+        },
+        {
+            "urls": ["turn:YOUR_TURN_SERVER:3478"],
+            "username": "YOUR_USERNAME",
+            "credential": "YOUR_PASSWORD"
+        }
+    ]
+})
 
 ctx = webrtc_streamer(
     key="fire-smoke-tflite",
