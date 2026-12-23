@@ -217,12 +217,9 @@ class FireSmokeProcessor(VideoProcessorBase):
 
 
    def recv(self, frame):
-
-    rgb = frame.to_ndarray(format="rgb24")
-
-    print("VIDEO FRAME RECEIVED:", rgb.shape, flush=True)
-
-    self.frame_count += 1
+       rgb = frame.to_ndarray(format="rgb24")
+       print("VIDEO FRAME RECEIVED:", rgb.shape, flush=True)
+       self.frame_count += 1
 
 
         # Run prediction
