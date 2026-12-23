@@ -128,14 +128,15 @@ class FireSmokeProcessor(VideoProcessorBase):
             self.last_status = f"Prediction error: {str(exc)[:100]}"
             text_color = (255, 255, 255)
 
-        image = Image.fromarray(rgb)
-        draw = ImageDraw.Draw(image)
-        draw.rectangle((0, 0, image.width, 58), fill=(15, 18, 25))
-        draw.text((14, 10), self.last_status, fill=text_color)
-        draw.text((14, 34), f"Live frames received: {self.frame_count}",
-                  fill=(220, 225, 235))
-
-        return av.VideoFrame.from_ndarray(np.asarray(image), format="rgb24")
+            image = Image.fromarray(rgb)
+            draw = ImageDraw.Draw(image)
+            draw.rectangle((0, 0, image.width, 58), fill=(15, 18, 25))
+            draw.text((14, 10), self.last_status, fill=text_color)
+            draw.text((14, 34), f"Live frames received: {self.frame_count}",
+                      fill=(220, 225, 235))
+             
+             
+           return av.VideoFrame.from_ndarray(np.asarray(image), format="rgb24")
 
 
 st.title("🔥 Fire, Smoke & Normal Classification")
