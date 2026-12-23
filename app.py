@@ -102,10 +102,19 @@ class FireSmokeProcessor(VideoProcessorBase):
         self.last_inference_time = 0.0
         self.last_status = "Waiting for camera frames..."
 
-    def recv(self, frame):
-        # Use an explicit RGB ndarray for consistent browser/video-frame handling.
-        rgb = frame.to_ndarray(format="rgb24")
-        self.frame_count += 1
+  def recv(self, frame):
+    rgb = frame.to_ndarray(format="rgb24")
+
+    image = Image.fromarray(rgb)
+
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((0, 0, image.width, 50), fill=(0, 150, 0))
+    draw.text((15, 15), "CAMERA WORKING!", fill=(255, 255, 255))
+
+    return av.VideoFrame.from_ndarray(
+        np.asarray(image),
+        format="rgb24"
+    )
 
         try:
             label, confidence = run_prediction(rgb)
