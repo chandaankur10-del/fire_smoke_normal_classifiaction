@@ -339,57 +339,42 @@ ice_servers = [
 # OPTIONAL TURN SERVER
 # ==========================================
 
+# ==========================================
+# TURN SERVER CONFIGURATION
+# ==========================================
+
+ice_servers = [
+    {
+        "urls": [
+            "stun:stun.relay.metered.ca:80"
+        ]
+    }
+]
+
 try:
-
-    turn_url = st.secrets.get(
-        "TURN_URL",
-        ""
-    )
-
-    turn_username = st.secrets.get(
-        "TURN_USERNAME",
-        ""
-    )
-
-    turn_credential = st.secrets.get(
-        "TURN_CREDENTIAL",
-        ""
-    )
+    turn_urls = st.secrets.get("TURN_URLS", [])
+    turn_username = st.secrets.get("TURN_USERNAME", "")
+    turn_credential = st.secrets.get("TURN_CREDENTIAL", "")
 
 except Exception:
-
-    turn_url = ""
+    turn_urls = []
     turn_username = ""
     turn_credential = ""
 
-
-if turn_url and turn_username and turn_credential:
+if turn_urls and turn_username and turn_credential:
 
     ice_servers.append({
-
-        "urls": [turn_url],
-
+        "urls": turn_urls,
         "username": turn_username,
-
         "credential": turn_credential
-
     })
 
 else:
-
-    st.warning(
-        "No TURN relay is configured. "
-        "If the webcam stays blank, a valid TURN "
-        "relay may be required."
-    )
-
+    st.warning("TURN server credentials are not configured.")
 
 rtc_configuration = RTCConfiguration({
-
     "iceServers": ice_servers
-
 })
-
 
 # ==========================================
 # START WEBCAM
