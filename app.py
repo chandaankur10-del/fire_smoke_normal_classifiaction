@@ -116,15 +116,15 @@ class FireSmokeProcessor(VideoProcessorBase):
          format="rgb24"
          )
 
-        try:
-            label, confidence = run_prediction(rgb)
-            self.last_status = f"{label} | Confidence: {confidence:.1%}"
-            text_color = {
+         try:
+             label, confidence = run_prediction(rgb)
+             self.last_status = f"{label} | Confidence: {confidence:.1%}"
+             text_color = {
                 "Fire": (255, 75, 75),
                 "Smoke": (255, 190, 65),
                 "Normal": (90, 235, 130),
             }[label]
-        except Exception as exc:
+         except Exception as exc:
             self.last_status = f"Prediction error: {str(exc)[:100]}"
             text_color = (255, 255, 255)
 
