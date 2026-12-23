@@ -102,7 +102,7 @@ class FireSmokeProcessor(VideoProcessorBase):
         self.last_inference_time = 0.0
         self.last_status = "Waiting for camera frames..."
 
-  def recv(self, frame):
+    def recv(self, frame):
     rgb = frame.to_ndarray(format="rgb24")
 
     image = Image.fromarray(rgb)
