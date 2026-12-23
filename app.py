@@ -139,7 +139,12 @@ st.warning(
 # Use STUN by default. Add real TURN credentials in Streamlit Cloud
 # -> App settings -> Secrets if your network needs a TURN relay.
 ice_servers = [
-    {"urls": ["stun:stun.l.google.com:19302"]}
+    {
+        "urls": [
+            "stun:stun.l.google.com:19302",
+            "stun:stun1.l.google.com:19302"
+        ]
+    }
 ]
 
 try:
@@ -169,9 +174,11 @@ ctx = webrtc_streamer(
     key="fire-smoke-tflite",
     video_processor_factory=FireSmokeProcessor,
     rtc_configuration=rtc_configuration,
-    media_stream_constraints={"video": True, "audio": False},
-    # Process frames sequentially; this is more predictable for TFLite inference.
-    async_processing=False,
+    media_stream_constraints={
+        "video": True,
+        "audio": False
+    },
+    async_processing=True,
 )
 
 if ctx.state.playing:
