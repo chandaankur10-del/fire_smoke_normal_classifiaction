@@ -1,17 +1,11 @@
 from pathlib import Path
 import threading
 
-import av
 import numpy as np
 import streamlit as st
 import tensorflow as tf
 
-from PIL import Image, ImageDraw
-from streamlit_webrtc import (
-    RTCConfiguration,
-    VideoProcessorBase,
-    webrtc_streamer
-)
+from PIL import Image
 
 
 # ==========================================
@@ -118,8 +112,7 @@ def run_prediction(rgb_frame: np.ndarray):
 
         data = data.astype(dtype)
 
-
-    # Run model inference safely
+    # Run inference
 
     with inference_lock:
 
@@ -133,7 +126,6 @@ def run_prediction(rgb_frame: np.ndarray):
         output = interpreter.get_tensor(
             output_details[0]["index"]
         )[0]
-
 
     # Convert output to float
 
@@ -151,12 +143,10 @@ def run_prediction(rgb_frame: np.ndarray):
 
         output = output.astype(np.float32)
 
-
     scores = np.asarray(
         output,
         dtype=np.float32
     ).reshape(-1)
-
 
     if scores.size != len(CLASS_NAMES):
 
@@ -164,7 +154,6 @@ def run_prediction(rgb_frame: np.ndarray):
             f"Model returned {scores.size} outputs; "
             "expected 3 (Fire, Normal, Smoke)."
         )
-
 
     # Convert logits to probabilities if necessary
 
@@ -181,7 +170,6 @@ def run_prediction(rgb_frame: np.ndarray):
             scores - np.max(scores)
         )
 
-
     total = float(scores.sum())
 
     if not np.isfinite(total) or total <= 0:
@@ -189,7 +177,6 @@ def run_prediction(rgb_frame: np.ndarray):
         raise ValueError(
             "Model returned invalid prediction scores."
         )
-
 
     scores = scores / total
 
@@ -202,98 +189,6 @@ def run_prediction(rgb_frame: np.ndarray):
 
 
 # ==========================================
-# VIDEO PROCESSOR
-# ==========================================
-
-class FireSmokeProcessor(VideoProcessorBase):
-
-    def __init__(self):
-
-        self.frame_count = 0
-
-        self.last_status = (
-            "Waiting for camera frames..."
-        )
-
-
-    def recv(self, frame):
-        rgb = frame.to_ndarray(format="rgb24")
-        print("VIDEO FRAME RECEIVED:", rgb.shape, flush=True)
-        self.frame_count += 1
-
-
-        # Run prediction
-
-        try:
-
-            label, confidence = run_prediction(rgb)
-
-            self.last_status = (
-                f"{label} | Confidence: {confidence:.1%}"
-            )
-
-            text_color = {
-
-                "Fire": (255, 75, 75),
-
-                "Smoke": (255, 190, 65),
-
-                "Normal": (90, 235, 130)
-
-            }[label]
-
-
-        except Exception as exc:
-
-            self.last_status = (
-                f"Prediction error: {str(exc)[:100]}"
-            )
-
-            text_color = (255, 255, 255)
-
-
-        # Display video and prediction
-
-        image = Image.fromarray(rgb)
-
-        draw = ImageDraw.Draw(image)
-
-
-        # Prediction background
-
-        draw.rectangle(
-            (0, 0, image.width, 58),
-            fill=(15, 18, 25)
-        )
-
-
-        # Prediction text
-
-        draw.text(
-            (14, 10),
-            self.last_status,
-            fill=text_color
-        )
-
-
-        # Frame counter
-
-        draw.text(
-            (14, 34),
-            f"Live frames received: {self.frame_count}",
-            fill=(220, 225, 235)
-        )
-
-
-        # Return processed video frame
-
-        return av.VideoFrame.from_ndarray(
-            np.asarray(image),
-            format="rgb24"
-        )
-
-
-# ==========================================
 # STREAMLIT INTERFACE
 # ==========================================
 
@@ -302,10 +197,10 @@ st.title(
 )
 
 st.write(
-    "Allow camera access to classify live webcam "
-    "frames with the TensorFlow Lite model."
+    "Capture an image using your webcam "
+    "to classify Fire, Smoke or Normal "
+    "using the TensorFlow Lite model."
 )
-
 
 st.warning(
     "Demonstration only. This classifier is not "
@@ -315,119 +210,96 @@ st.warning(
 
 
 # ==========================================
-# WEBRTC CONFIGURATION
+# CAMERA INPUT
 # ==========================================
 
-ice_servers = [
-    {
-        "urls": [
-            "stun:stun.l.google.com:19302",
-            "stun:stun1.l.google.com:19302",
-            "stun:stun.relay.metered.ca:80"
-        ]
-    }
-]
+st.subheader("📷 Camera Detection")
 
-rtc_configuration = RTCConfiguration({
-    "iceServers": ice_servers
-})
+st.info(
+    "Click the camera button below to open your webcam "
+    "and capture an image."
+)
 
-
-# ==========================================
-# OPTIONAL TURN SERVER
-# ==========================================
-
-# ==========================================
-# TURN SERVER CONFIGURATION
-# ==========================================
-
-ice_servers = [
-    {
-        "urls": [
-            "stun:stun.relay.metered.ca:80"
-        ]
-    }
-]
-
-try:
-    turn_urls = st.secrets.get("TURN_URLS", [])
-    turn_username = st.secrets.get("TURN_USERNAME", "")
-    turn_credential = st.secrets.get("TURN_CREDENTIAL", "")
-
-except Exception:
-    turn_urls = []
-    turn_username = ""
-    turn_credential = ""
-
-if turn_urls and turn_username and turn_credential:
-
-    ice_servers.append({
-        "urls": turn_urls,
-        "username": turn_username,
-        "credential": turn_credential
-    })
-
-else:
-    st.warning("TURN server credentials are not configured.")
-
-rtc_configuration = RTCConfiguration({
-    "iceServers": ice_servers
-})
-
-# ==========================================
-# START WEBCAM
-# ==========================================
-
-ctx = webrtc_streamer(
-
-    key="fire-smoke-tflite",
-
-    video_processor_factory=FireSmokeProcessor,
-
-    rtc_configuration=rtc_configuration,
-
-    media_stream_constraints={
-
-        "video": True,
-
-        "audio": False
-
-    },
-
-    async_processing=True
-
+camera_image = st.camera_input(
+    "Capture an image"
 )
 
 
 # ==========================================
-# CAMERA STATUS
+# IMAGE CLASSIFICATION
 # ==========================================
 
-if ctx.state.playing:
+if camera_image is not None:
 
-    st.success(
-        "Camera stream is running. "
-        "Look at the top of the video for "
-        "the classification and confidence."
-    )
+    try:
 
-else:
+        image = Image.open(
+            camera_image
+        ).convert("RGB")
 
-    st.info(
-        "Click START, allow camera permission, "
-        "and wait for the live video to appear."
-    )
+        rgb_frame = np.asarray(image)
+
+        st.subheader("Captured Image")
+
+        st.image(
+            image,
+            caption="Camera Image",
+            use_container_width=True
+        )
+
+        with st.spinner("Analyzing image..."):
+
+            label, confidence = run_prediction(rgb_frame)
+
+        st.subheader("Classification Result")
+
+        if label == "Fire":
+
+            st.error(
+                f"🔥 FIRE DETECTED"
+            )
+
+        elif label == "Smoke":
+
+            st.warning(
+                f"💨 SMOKE DETECTED"
+            )
+
+        else:
+
+            st.success(
+                f"✅ NORMAL"
+            )
+
+        st.metric(
+            label="Prediction Confidence",
+            value=f"{confidence:.2%}"
+        )
+
+        st.progress(
+            float(confidence)
+        )
+
+    except Exception as exc:
+
+        st.error(
+            f"Prediction error: {exc}"
+        )
 
 
 # ==========================================
 # FOOTER
 # ==========================================
 
+st.divider()
+
 st.caption(
+    "Fire, Smoke & Normal Classification | "
+    "Powered by TensorFlow Lite and Streamlit"
+)
 
-    "If the video remains blank, check browser "
-    "camera permission and try Chrome or Edge. "
-    "A restrictive network may also block WebRTC; "
-    "test on another network."
-
+st.caption(
+    "This application is for demonstration purposes "
+    "and is not a replacement for certified fire "
+    "detection and alarm systems."
 )
