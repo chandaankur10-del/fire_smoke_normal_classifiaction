@@ -319,15 +319,18 @@ st.warning(
 # ==========================================
 
 ice_servers = [
-
     {
         "urls": [
             "stun:stun.l.google.com:19302",
-            "stun:stun1.l.google.com:19302"
+            "stun:stun1.l.google.com:19302",
+            "stun:stun.relay.metered.ca:80"
         ]
     }
-
 ]
+
+rtc_configuration = RTCConfiguration({
+    "iceServers": ice_servers
+})
 
 
 # ==========================================
